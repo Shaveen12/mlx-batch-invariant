@@ -57,7 +57,7 @@ for name, run in scenarios.items():
         print(f"  {phase:8} {str(shape):16} {r[0]:>8} {r[1]:>14} {r[2]:>15}")
     for phase in ("prefill", "decode"):
         t = tap.totals(phase)
-        print(f"  {phase:8} {'total':16} {t[0]:>8} {t[1]:>14} {t[2]:>15}")
+        print(f"  {phase:8} {'total':16} {t[0]:>8} {t[1]:>14} {t[2]:>15}   batch sizes seen: {sorted(tap.batch_sizes[phase])}")
         if not t[0]:
             missing.append(f"{phase} in {name}")
     total = [a + b for a, b in zip(total, tap.totals())]

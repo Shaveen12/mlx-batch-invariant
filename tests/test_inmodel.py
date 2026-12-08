@@ -104,3 +104,9 @@ def test_coverage_is_counted_per_phase():
     with patched(tap=t):
         m(x)
     assert t.totals("prefill")[0] > 0  # one Tap accumulates both phases
+
+
+def test_batch_sizes_seen_are_recorded_per_phase():
+    m, x = toy()
+    t = run(m, x, [5] * 4, phase="decode")
+    assert t.batch_sizes == {"prefill": set(), "decode": {4}}

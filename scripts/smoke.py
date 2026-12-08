@@ -4,7 +4,6 @@ import platform
 import subprocess
 import sys
 from importlib.metadata import version
-from pathlib import Path
 
 import mlx.core as mx
 from mlx_lm import load
@@ -14,7 +13,6 @@ from mbi import bitwise_equal, first_divergence, generate
 MODEL = "Qwen/Qwen3-0.6B"  # loads as bf16; dtype is asserted in run()
 N_TOKENS = 64
 PROMPT = "Explain why floating point addition is not associative."
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def run():
@@ -57,6 +55,4 @@ if __name__ == "__main__":
         "model": MODEL,
         "dtype": dtype,
     }
-    (ROOT / "results").mkdir(exist_ok=True)
-    (ROOT / "results" / "env.json").write_text(json.dumps(env, indent=2) + "\n")
     print("OK", env)

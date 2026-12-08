@@ -42,9 +42,9 @@ def cases(op):
                     yield f"w{d}-L{L}-h{heads}-{values}", (d,), (L, *heads, d), values
 
 
-def make(op, wshape, xshape, values, N=64):
+def make(op, wshape, xshape, values, N=64, seed=2):
     w = rand(wshape, seed=1)
-    x = VALUES[values](rand((N, *xshape), seed=2).astype(mx.float32)).astype(mx.bfloat16)
+    x = VALUES[values](rand((N, *xshape), seed=seed).astype(mx.float32)).astype(mx.bfloat16)
     return w, x
 
 
@@ -69,10 +69,11 @@ def param(op, name):
 def test_batch_invariant(op, name):
     kernel, bad = KERNELS[op][name], {}
     for case, wshape, xshape, values in cases(op):
-        w, x = make(op, wshape, xshape, values)
-        v = violations(fn_for(op, kernel, w), x)
-        if v:
-            bad[case] = v
+        for seed in (2, 3, 4):  # a different random input each time
+            w, x = make(op, wshape, xshape, values, seed=seed)
+            v = violations(fn_for(op, kernel, w), x)
+            if v:
+                bad[f"{case}-seed{seed}"] = v
     assert not bad, f"batch sizes whose rows differ from the row alone: {bad}"
 
 
@@ -84,6 +85,29 @@ def test_batch_invariant_on_non_contiguous_input(op, name):
     w = rand((128,), seed=1)
     x = rand((64, 16, 7, 128), seed=2).transpose(0, 2, 1, 3)  # (B, L, heads, head_dim) as a transposed view
     assert not violations(fn_for(op, kernel, w), x)
+
+
+# Beyond what the model sends today: long sequences, big batches, rows longer than the 4096 where MLX
+# switches RMSNorm to its looped kernel. (op, name, weight shape, x shape after batch axis, batch sizes)
+EXTENDED_RMS = {
+    "long-prefill-3d": ((1024,), (512, 1024), (1, 2, 3, 4, 8), 8),
+    "long-prefill-4d": ((128,), (256, 16, 128), (1, 2, 3, 4, 8), 8),
+    "big-batch-decode-3d": ((1024,), (1, 1024), (1, 2, 3, 5, 64, 100, 128, 200, 256), 256),
+    "big-batch-decode-4d": ((128,), (1, 16, 128), (1, 2, 3, 5, 64, 100, 128, 200, 256), 256),
+    "big-batch-prefill": ((1024,), (7, 1024), (1, 2, 3, 5, 64, 100, 128, 256), 256),
+    "row-longer-than-4096": ((8192,), (3, 8192), (1, 2, 3, 4, 8, 16), 16),
+}
+
+
+@pytest.mark.parametrize("op,name", [param(*p) for p in ALL])
+@pytest.mark.parametrize("case", EXTENDED_RMS)
+def test_rms_norm_batch_invariant_beyond_the_model(op, name, case):
+    if op != "rms_norm":
+        pytest.skip("RMSNorm-only cases")
+    wshape, xshape, sizes, N = EXTENDED_RMS[case]
+    w, x = make(op, wshape, xshape, "normal", N=N)
+    bad = [b for b, st in batch_invariance(fn_for(op, KERNELS[op][name], w), x, sizes).items() if not st["equal"]]
+    assert not bad, f"batch sizes whose rows differ from the row alone: {bad}"
 
 
 @pytest.mark.parametrize("op,name", ALL)

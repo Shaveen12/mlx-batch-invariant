@@ -31,6 +31,7 @@ class Tap:
 
     def __init__(self, op):
         self.op, self.lengths, self.phase = op, [], None
+        self.batch_sizes = {"prefill": set(), "decode": set()}  # batch sizes of the calls that were checked
         self.results = {}  # (phase, weight shape) -> [sequence-calls checked, batch_ok failures, layout_ok failures]
 
     def begin_pass(self, lengths, phase):
@@ -47,6 +48,7 @@ class Tap:
         # a stale or mis-ordered `lengths` would silently compare the wrong rows (or none at all)
         assert len(self.lengths) == x.shape[0] and all(0 <= n <= x.shape[1] for n in self.lengths), \
             f"lengths {self.lengths} do not match input shape {x.shape}: call begin_pass() before every forward pass"
+        self.batch_sizes[self.phase].add(x.shape[0])
         y_packed = kernel(*args)
         row = self.results.setdefault((self.phase, tuple(args[1].shape)), [0, 0, 0])
         for b, n in enumerate(self.lengths):

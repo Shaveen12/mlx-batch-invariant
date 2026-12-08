@@ -1,8 +1,10 @@
 """The one prompt set used by every test and script.
 
-16 prompts of natural, varied text with very different lengths, so batches always contain padding
-and several cache lengths. Each prompt is 0-3 background paragraphs followed by a question. Any
-prefix of the list mixes short and long prompts, so `--prompts 4` is still a varied batch.
+18 prompts of natural, varied text with very different lengths, so batches always contain padding
+and several cache lengths. Each of the first 16 is 0-3 background paragraphs followed by a question.
+Two edge cases are slotted in early, so even `--prompts 4` includes one: a 1-token prompt (nothing to
+prefill: mlx-lm sends its only token straight to decode) and a 2-token prompt (prefills one token).
+Any prefix of the list mixes short and long prompts.
 """
 
 PARAGRAPHS = [
@@ -49,14 +51,18 @@ QUESTIONS = [
     "What follows from all of this, and what remains uncertain?",
 ]
 
+EDGE_PROMPTS = {2: "Hello", 5: "Hello world"}  # position in the final list -> text
+
 CONTEXT_PARAGRAPHS = [0, 3, 1, 2]  # paragraphs before the question, cycled: short, long, medium, mid-long
 
 
 def make_prompts(tok):
-    """Token ids of the 16 prompts, in a fixed order."""
+    """Token ids of the 18 prompts, in a fixed order."""
     prompts = []
     for i, question in enumerate(QUESTIONS):
         k = CONTEXT_PARAGRAPHS[i % len(CONTEXT_PARAGRAPHS)]
         context = [PARAGRAPHS[(i + j) % len(PARAGRAPHS)] for j in range(k)]
         prompts.append(tok.encode("\n\n".join(context + [question])))
+    for position, text in sorted(EDGE_PROMPTS.items()):
+        prompts.insert(position, tok.encode(text))
     return prompts
