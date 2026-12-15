@@ -11,7 +11,8 @@ the left-padded buffer, so a sequence's result changes with who it is batched wi
                 padded buffer); inside a chunk, key j goes to simdgroup j % S; partial results are merged
                 in a fixed order. So a sequence's bits depend only on its own keys. No copies, no sync.
 
-Both read the mask (B, 1, N, T) for each sequence's real keys, and need no change to mlx-lm.
+Both read the mask (B, 1, N, T) for where each sequence's keys start (and per_sequence the cache's
+right padding for where they end), and need no change to mlx-lm.
 """
 import mlx.core as mx
 from mlx_lm.models.base import scaled_dot_product_attention as stock_attention  # (q, k, v, cache, scale, mask, sinks)
@@ -112,26 +113,37 @@ def decode_attention(q, k, v, scale, mask):
                   output_shapes=[(B, H, 1, D)], output_dtypes=[q.dtype])[0]
 
 
-def per_sequence_attention(queries, keys, values, cache, scale, mask, sinks=None):
+def per_sequence_attention(queries, keys, values, cache, scale, mask, sinks=None, fused=False):
     """Each sequence attends on its own, exactly as in a B=1 run: its real queries, its real keys (no
     padding) and the B=1 mask form. The same call shapes as B=1 give the same bits, whatever the batch.
 
-    A sequence's real keys and queries are read from the batch mask (B, 1, N, T): its keys are the
-    columns anyone attends to, its last T-end queries are right padding (prefill). One host sync per call.
+    Where a sequence's keys start comes from the batch mask (left padding). Prefill prompts are also
+    right-padded, which the mask does not show: that padding is read from the cache (`_right_padding`),
+    because a call with padded queries or keys is not bit-equal to the B=1 call (MLX picks its kernel
+    from the query count). Rows with nothing real in this chunk give zeros. One host sync per call.
+
+    fused=True: a row with a single real query goes to the decode kernel, as it would in a B=1 run
+    (a chunk of one token is a decode call there); otherwise to stock attention.
     """
     B, _, N, _ = queries.shape
     if B == 1:
         return stock_attention(queries, keys, values, cache, scale, mask, sinks)
     T = keys.shape[2]
     seen = mx.broadcast_to(mask, (B, 1, N, T)).any(axis=(1, 2))  # (B, T): key columns some query uses
-    start, end = mx.argmax(seen, axis=1), T - mx.argmax(seen[:, ::-1], axis=1)
-    start, end = start.tolist(), end.tolist()
+    start = mx.argmax(seen, axis=1).tolist()
+    right = getattr(cache, "_right_padding", None)
+    right = [0] * B if right is None else right.tolist()
     outs = []
     for b in range(B):
-        n = N - (T - end[b])  # real queries of sequence b
-        m = None if n == 1 else "causal"  # the B=1 mask form
-        o = stock_attention(queries[b : b + 1, :, :n], keys[b : b + 1, :, start[b] : end[b]],
-                            values[b : b + 1, :, start[b] : end[b]], cache, scale, m, sinks)
+        n, end = N - right[b], T - right[b]  # real queries and end of the real keys of sequence b
+        if n == 0:
+            outs.append(mx.zeros_like(queries[b : b + 1]))
+            continue
+        q, k, v = queries[b : b + 1, :, :n], keys[b : b + 1, :, start[b] : end], values[b : b + 1, :, start[b] : end]
+        if fused and n == 1 and sinks is None:
+            o = decode_attention(q, k, v, scale, None)
+        else:
+            o = stock_attention(q, k, v, cache, scale, None if n == 1 else "causal", sinks)  # the B=1 mask form
         outs.append(mx.pad(o, [(0, 0), (0, 0), (0, N - n), (0, 0)]) if n < N else o)
     return mx.concatenate(outs)
 
@@ -141,7 +153,7 @@ def fused_attention(queries, keys, values, cache, scale, mask, sinks=None):
     gets the same kernel alone and in a batch; anything else (prefill) per sequence."""
     if queries.shape[2] == 1 and sinks is None and not hasattr(cache, "bits"):
         return decode_attention(queries, keys, values, scale, mask)
-    return per_sequence_attention(queries, keys, values, cache, scale, mask, sinks)
+    return per_sequence_attention(queries, keys, values, cache, scale, mask, sinks, fused=True)
 
 
 ATTENTION = {"stock": stock_attention, "per_sequence": per_sequence_attention, "fused": fused_attention}

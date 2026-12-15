@@ -105,3 +105,30 @@ def test_negative_control_ignoring_the_mask_is_caught():
     q = rand((2, h, 1, d), seed=9)
     out = decode_attention(q, k, v, d ** -0.5, None)  # mask withheld: start = 0 for everyone
     assert not bitwise_equal(out[:1], alone(q[:1], seqs[0], d ** -0.5))
+
+
+@pytest.mark.parametrize("fused", [False, True])
+def test_prefill_chunk_with_right_padded_rows_equals_each_sequence_alone(fused):
+    """A prefill chunk of N=16 where rows have 16, 8, 3, 9, 1 and 0 real queries (the rest is right padding,
+    which only the cache knows about): each row must equal the B=1 call with its real queries and keys."""
+    from types import SimpleNamespace
+
+    from mbi.attention import per_sequence_attention
+    h, hkv, d, N, T = 16, 8, 128, 16, 700  # long context: kernels only differ in summation order over many keys
+    rows = [(0, 16), (10, 8), (30, 3), (0, 9), (50, 1), (5, 0), (0, 1), (200, 2)]  # (left padding, real queries)
+    B = len(rows)
+    k, v, q = rand((B, hkv, T, d), seed=1), rand((B, hkv, T, d), seed=2), rand((B, h, N, d), seed=3)
+    cache = SimpleNamespace(_right_padding=mx.array([N - n for _, n in rows]))
+    mask = create_causal_mask(N, offset=T - N, left_padding=mx.array([lp for lp, _ in rows]))
+    out = per_sequence_attention(q, k, v, cache, d ** -0.5, mask, fused=fused)
+    for b, (lp, n) in enumerate(rows):
+        if n == 0:
+            assert not out[b].any().item()  # nothing real in this chunk
+            continue
+        end = T - (N - n)
+        qs, ks, vs = q[b : b + 1, :, :n], k[b : b + 1, :, lp:end], v[b : b + 1, :, lp:end]
+        if fused and n == 1:  # a one-token chunk is a decode call in a B=1 run, which the fused path gives to its kernel
+            alone = decode_attention(qs, ks, vs, d ** -0.5, None)
+        else:
+            alone = stock_attention(qs, ks, vs, None, d ** -0.5, None if n == 1 else "causal")
+        assert bitwise_equal(out[b : b + 1, :, :n], alone), f"row {b}: {n} real queries"

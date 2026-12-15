@@ -75,6 +75,7 @@ class Recorder:
 def drive(model, tok, prompts, n_tokens=N_TOKENS, arrivals=None, tap=None, **gen_kwargs):
     """Run prompts through mlx-lm's BatchGenerator, like batch_generate but with chosen arrivals.
 
+    n_tokens: one budget for all prompts, or a list with one per prompt (sequences then finish at different times).
     arrivals[i] = decode step at which prompt i is submitted (default: all at step 0). Prompts that
     arrive while others are decoding join the running batch, and sequences leave as they finish:
     continuous batching. gen_kwargs go to BatchGenerator (e.g. prefill_batch_size).
@@ -82,6 +83,7 @@ def drive(model, tok, prompts, n_tokens=N_TOKENS, arrivals=None, tap=None, **gen
     Returns ([(tokens, logits (n_tokens, vocab) fp32)] in prompt order, batch size of every decode step).
     """
     arrivals = arrivals or [0] * len(prompts)
+    budget = n_tokens if isinstance(n_tokens, list) else [n_tokens] * len(prompts)  # tokens wanted per prompt
     rec = Recorder(model, tap)
     orig_step, orig_prompt = GenerationBatch._step, PromptProcessingBatch.prompt
 
@@ -107,7 +109,7 @@ def drive(model, tok, prompts, n_tokens=N_TOKENS, arrivals=None, tap=None, **gen
             while waiting and arrivals[waiting[0]] <= step:
                 due.append(waiting.pop(0))
             if due:
-                for i, uid in zip(due, gen.insert([prompts[i] for i in due], [n_tokens] * len(due))):
+                for i, uid in zip(due, gen.insert([prompts[i] for i in due], [budget[i] for i in due])):
                     uid_of[i], tokens[uid] = uid, []
             step += 1
             for r in gen.next_generated():
