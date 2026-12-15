@@ -1,7 +1,9 @@
 """End-to-end test: does mlx-lm's BatchGenerator give each prompt the same logits as running it alone?
 
 Usage: python scripts/batch_mlxlm.py [--matmul NAME] [--rms-norm NAME] [--attention NAME] [--prompts N] [--tokens N]
-                                     [--continuous] [--schedules N] [--spread N]
+                                     [--continuous] [--schedules N] [--spread N] [--long] [--model ID]
+  --long   use the 8 long prompts (30 to 3300 tokens) instead of the standard set; try --tokens 300
+  --model  any mlx-lm model id (default Qwen/Qwen3-0.6B)
   --matmul/--rms-norm/--attention  kernel to use, by name from mbi.ops.KERNELS / ATTENTION (default: stock = mlx's own)
 
 Default (static batches): B prompts are prefilled and decoded together as one batch of B (only
@@ -27,7 +29,7 @@ from mlx_lm.generate import BatchGenerator, GenerationBatch, PromptProcessingBat
 
 from mbi import diff_stats, first_divergence
 from mbi.ops import ATTENTION, KERNELS, named, patched
-from mbi.prompts import make_prompts
+from mbi.prompts import make_long_prompts, make_prompts
 
 MODEL = "Qwen/Qwen3-0.6B"
 N_TOKENS = 64
@@ -168,10 +170,12 @@ if __name__ == "__main__":
     ap.add_argument("--continuous", action="store_true")
     ap.add_argument("--schedules", type=int, default=3)
     ap.add_argument("--spread", type=int, default=24)
+    ap.add_argument("--long", action="store_true")
+    ap.add_argument("--model", default=MODEL)
     args = ap.parse_args()
 
-    model, tok = load(MODEL)
-    prompts = make_prompts(tok)[: args.prompts]
+    model, tok = load(args.model)
+    prompts = (make_long_prompts if args.long else make_prompts)(tok)[: args.prompts]
     P = len(prompts)
     print(f"matmul: {args.matmul} | rms_norm: {args.rms_norm} | attention: {args.attention} | prompt lengths: {[len(p) for p in prompts]}")
     kernels = named(args.matmul, args.rms_norm, args.attention)

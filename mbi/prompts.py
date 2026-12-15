@@ -66,3 +66,19 @@ def make_prompts(tok):
     for position, text in sorted(EDGE_PROMPTS.items()):
         prompts.insert(position, tok.encode(text))
     return prompts
+
+
+LONG_LENGTHS = [30, 700, 1300, 2100, 2700, 400, 3300, 1000]  # tokens; 2100+ needs several 2048-token prefill chunks
+
+
+def make_long_prompts(tok):
+    """8 prompts of the lengths above, cut from the same paragraphs repeated: contexts spanning many
+    key chunks and several prefill chunks, mixed with short ones so batches carry heavy padding."""
+    text = "\n\n".join(PARAGRAPHS + QUESTIONS)
+    prompts = []
+    for i, n in enumerate(LONG_LENGTHS):
+        ids = tok.encode(text[i * 211 :] + "\n\n" + text)  # a different starting point for each prompt
+        while len(ids) < n:
+            ids = ids + ids
+        prompts.append(ids[:n])
+    return prompts
