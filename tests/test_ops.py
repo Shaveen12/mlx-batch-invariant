@@ -23,6 +23,7 @@ class Toy(nn.Module):
 
 
 def toy():
+    mx.random.seed(0)  # the weights, so every run sees the same model
     m = Toy()
     m.set_dtype(mx.bfloat16)
     mx.eval(m.parameters())
