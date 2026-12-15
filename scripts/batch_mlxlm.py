@@ -1,8 +1,8 @@
 """End-to-end test: does mlx-lm's BatchGenerator give each prompt the same logits as running it alone?
 
-Usage: python scripts/batch_mlxlm.py [--matmul NAME] [--rms-norm NAME] [--prompts N] [--tokens N]
+Usage: python scripts/batch_mlxlm.py [--matmul NAME] [--rms-norm NAME] [--attention NAME] [--prompts N] [--tokens N]
                                      [--continuous] [--schedules N] [--spread N]
-  --matmul/--rms-norm  kernel to use, by name from mbi.ops.KERNELS (default: stock = mlx's own)
+  --matmul/--rms-norm/--attention  kernel to use, by name from mbi.ops.KERNELS / ATTENTION (default: stock = mlx's own)
 
 Default (static batches): B prompts are prefilled and decoded together as one batch of B (only
 batch sizes that divide the prompt count are run).
@@ -26,7 +26,7 @@ from mlx_lm import load
 from mlx_lm.generate import BatchGenerator, GenerationBatch, PromptProcessingBatch
 
 from mbi import diff_stats, first_divergence
-from mbi.ops import KERNELS, named, patched
+from mbi.ops import ATTENTION, KERNELS, named, patched
 from mbi.prompts import make_prompts
 
 MODEL = "Qwen/Qwen3-0.6B"
@@ -162,6 +162,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--matmul", choices=list(KERNELS["matmul"]), default="stock")
     ap.add_argument("--rms-norm", choices=list(KERNELS["rms_norm"]), default="stock")
+    ap.add_argument("--attention", choices=list(ATTENTION), default="stock")
     ap.add_argument("--prompts", type=int, default=16)
     ap.add_argument("--tokens", type=int, default=N_TOKENS)
     ap.add_argument("--continuous", action="store_true")
@@ -172,8 +173,8 @@ if __name__ == "__main__":
     model, tok = load(MODEL)
     prompts = make_prompts(tok)[: args.prompts]
     P = len(prompts)
-    print(f"matmul: {args.matmul} | rms_norm: {args.rms_norm} | prompt lengths: {[len(p) for p in prompts]}")
-    kernels = named(args.matmul, args.rms_norm)
+    print(f"matmul: {args.matmul} | rms_norm: {args.rms_norm} | attention: {args.attention} | prompt lengths: {[len(p) for p in prompts]}")
+    kernels = named(args.matmul, args.rms_norm, args.attention)
 
     with patched(**kernels):
         ref = collect(model, tok, prompts, 1, args.tokens)  # each prompt alone, with these kernels

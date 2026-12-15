@@ -5,6 +5,7 @@ import pytest
 
 from mbi.compare import bitwise_equal
 from mbi.measure import rand
+from mbi.attention import ATTENTION, stock_attention
 from mbi.ops import KERNELS, named, patched, stock_matmul, stock_rms_norm
 
 class Toy(nn.Module):
@@ -95,5 +96,38 @@ def test_tap_sees_every_call_with_input_weight_and_output():
 
 
 def test_named_kernels_come_from_the_registry():
-    assert named() == dict(matmul=stock_matmul, rms_norm=stock_rms_norm)
+    assert named() == dict(matmul=stock_matmul, rms_norm=stock_rms_norm, attention=stock_attention)
     assert set(KERNELS) == {"matmul", "rms_norm"} and all("stock" in v for v in KERNELS.values())
+
+
+def test_attention_is_patched_in_the_models_and_restored():
+    from mlx_lm.models import qwen3
+    before = qwen3.scaled_dot_product_attention
+    with patched(attention=ATTENTION["fused"]):
+        assert qwen3.scaled_dot_product_attention is ATTENTION["fused"]
+    assert qwen3.scaled_dot_product_attention is before
+
+
+@pytest.mark.parametrize("name", ["per_sequence", "fused"])
+@pytest.mark.parametrize("N", [1, 5])  # decode, and a prefill chunk of 5 queries
+def test_attention_equals_each_sequence_alone_with_padding(name, N):
+    """The sequence in a padded batch (keys in a bigger, strided cache) vs the same sequence by itself."""
+    from mlx_lm.models.base import create_causal_mask
+    kernel = ATTENTION[name]
+    H, HKV, D, T, cap = 4, 2, 128, 700, 800  # 2 query heads per kv head; T spans three 256-key chunks
+    pad = [0, 650, 440, 699]  # left padding per sequence (real keys: 700, 50, 260, 1)
+    B = len(pad)
+    K, V = rand((B, HKV, cap, D), seed=1), rand((B, HKV, cap, D), seed=2)
+    k, v = K[:, :, :T], V[:, :, :T]
+    q = rand((B, H, N, D), seed=3)
+    mask = create_causal_mask(N, offset=T - N, left_padding=mx.array(pad))
+    if N > 1:  # a sequence needs at least N real keys to have N real queries
+        pad, mask = pad[:3], mask[:3]
+        B, q, k, v = 3, q[:3], k[:3], v[:3]
+    out = kernel(q, k, v, None, D ** -0.5, mask)
+    for b in range(B):
+        ks, vs = k[b : b + 1, :, pad[b]:], v[b : b + 1, :, pad[b]:]
+        alone = kernel(q[b : b + 1], ks, vs, None, D ** -0.5, None if N == 1 else "causal")
+        assert bitwise_equal(out[b : b + 1], alone)
+    ref = stock_attention(q[:1], k[:1, :, pad[0]:], v[:1, :, pad[0]:], None, D ** -0.5, None if N == 1 else "causal")
+    assert mx.allclose(out[:1].astype(mx.float32), ref.astype(mx.float32), atol=0.02).item()  # same function as stock

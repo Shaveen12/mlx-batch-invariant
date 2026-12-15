@@ -1,4 +1,4 @@
-"""Swap-in point for the model's matmul and RMSNorm.
+"""Swap-in point for the model's matmul, RMSNorm and attention.
 
 `patched()` routes every nn.Linear, nn.Embedding.as_linear (tied output layer) and nn.RMSNorm call
 through one place, where we can swap in our own kernel and/or watch every call:
@@ -11,9 +11,12 @@ arguments (x, w, ...) and its output (see mbi.inmodel for the in-model batch-inv
 Kernel signatures: matmul(x, w, bias=None) -> x @ w.T (+ bias);  rms_norm(x, w, eps).
 """
 import contextlib
+import sys
 
 import mlx.core as mx
 import mlx.nn as nn
+
+from .attention import ATTENTION, stock_attention
 
 
 def stock_matmul(x, w, bias=None):
@@ -117,9 +120,10 @@ def mma_matmul(x, w, bias=None):
 KERNELS = {"matmul": {"stock": stock_matmul, "naive": naive_matmul, "blocked": blocked_matmul, "mma": mma_matmul}, "rms_norm": {"stock": stock_rms_norm}}
 
 
-def named(matmul="stock", rms_norm="stock"):
+def named(matmul="stock", rms_norm="stock", attention="stock"):
     """Kernel choices by name, as keyword arguments for patched()."""
-    return dict(matmul=KERNELS["matmul"][matmul], rms_norm=KERNELS["rms_norm"][rms_norm])
+    return dict(matmul=KERNELS["matmul"][matmul], rms_norm=KERNELS["rms_norm"][rms_norm],
+                attention=ATTENTION[attention])
 
 
 def sequence_rows(args, b, n):
@@ -148,9 +152,11 @@ def _dispatch(op, x, w, *extra):
 
 
 @contextlib.contextmanager
-def patched(matmul=None, rms_norm=None, tap=None):
-    """Route the model's matmuls and norms through our kernels/tap; undone on exit."""
+def patched(matmul=None, rms_norm=None, tap=None, attention=None):
+    """Route the model's matmuls, norms and attention through our kernels/tap; undone on exit."""
     global _kernels, _tap
+    models = [m for n, m in list(sys.modules.items()) if n.startswith("mlx_lm.models") and m is not None
+              and getattr(m, "scaled_dot_product_attention", None) is stock_attention]  # each model imports it by name
     saved = (nn.Linear.__call__, nn.Embedding.as_linear, nn.RMSNorm.__call__, _kernels, _tap)
     nn.Linear.__call__ = lambda self, x: _dispatch(
         "matmul", x, self["weight"], self["bias"] if "bias" in self else None)
@@ -158,7 +164,11 @@ def patched(matmul=None, rms_norm=None, tap=None):
     nn.RMSNorm.__call__ = lambda self, x: _dispatch("rms_norm", x, self["weight"], self.eps)
     _kernels = {"matmul": matmul or stock_matmul, "rms_norm": rms_norm or stock_rms_norm}
     _tap = tap
+    for m in models:
+        m.scaled_dot_product_attention = attention or stock_attention
     try:
         yield
     finally:
+        for m in models:
+            m.scaled_dot_product_attention = stock_attention
         nn.Linear.__call__, nn.Embedding.as_linear, nn.RMSNorm.__call__, _kernels, _tap = saved
