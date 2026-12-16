@@ -1,6 +1,6 @@
 """In-model batch-invariance check of one op (procedure in mbi/inmodel.py).
 
-Usage: python scripts/check_model.py --op matmul|rms_norm [--kernel NAME] [--prompts N] [--tokens N]
+Usage: python scripts/check_model.py --op matmul|rms_norm [--kernel NAME] [--prompts N] [--tokens N] [--model ID]
                                      [--schedules N]
   --op      the op under test
   --kernel  its kernel, by name from mbi.ops.KERNELS (default: stock = mlx's own); the other op is stock
@@ -27,6 +27,7 @@ ap.add_argument("--op", choices=list(KERNELS), required=True)
 ap.add_argument("--kernel", default="stock")
 ap.add_argument("--prompts", type=int, default=4)
 ap.add_argument("--tokens", type=int, default=4)
+ap.add_argument("--model", default=MODEL)
 ap.add_argument("--schedules", type=int, default=2)
 args = ap.parse_args()
 if args.prompts < 2:
@@ -34,7 +35,7 @@ if args.prompts < 2:
 if args.kernel not in KERNELS[args.op]:
     ap.error(f"no {args.op} kernel named {args.kernel!r}; have {list(KERNELS[args.op])}")
 
-model, tok = load(MODEL)
+model, tok = load(args.model)
 prompts = make_prompts(tok)[: args.prompts]
 kernels = named()
 kernels[args.op] = KERNELS[args.op][args.kernel]

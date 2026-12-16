@@ -12,7 +12,7 @@ import mlx.core as mx
 import pytest
 
 from mbi.measure import batch_invariance, rand, run_to_run
-from mbi.ops import KERNELS
+from mbi.ops import KERNELS, QWeight
 
 SIZES = tuple(range(1, 17)) + (24, 32, 48, 64)  # batch sizes; the sweep reference needs 64 rows
 EPS = 1e-6
@@ -136,3 +136,52 @@ def test_negative_control_stock_matmul_is_caught():
         if found:
             break
     assert found
+
+
+# Quantized weights (what 4-bit/8-bit mlx-lm models use): the same matmul kernels with a QWeight.
+QUANTIZED = [(name, bits, gs) for name in ("stock", "blocked", "mma") for bits in (4, 8) for gs in (64,)] + \
+            [("mma", 2, 32), ("mma", 4, 32), ("mma", 4, 128), ("blocked", 4, 128)]
+
+
+def qparam(name, bits, gs):
+    marks = [pytest.mark.xfail(raises=AssertionError, reason="stock quantized matmul is not batch invariant")] if name == "stock" else []
+    return pytest.param(name, bits, gs, marks=marks, id=f"{name}-{bits}bit-gs{gs}")
+
+
+def quantized(wshape, bits, gs):
+    w = rand(wshape, seed=1)
+    packed, scales, biases = mx.quantize(w, group_size=gs, bits=bits)
+    return QWeight(packed, scales, biases, gs, bits), mx.dequantize(packed, scales, biases, group_size=gs, bits=bits)
+
+
+@pytest.mark.parametrize("name,bits,gs", [qparam(*q) for q in QUANTIZED])
+def test_quantized_batch_invariant(name, bits, gs):
+    kernel, bad = KERNELS["matmul"][name], {}
+    for (n, k), lengths in MATMUL_WEIGHTS:
+        qw, _ = quantized((n, k), bits, gs)
+        for L in lengths:
+            for seed in (2, 3):
+                x = rand((64, L, k), seed=seed)
+                v = violations(lambda a: kernel(a, qw), x)
+                if v:
+                    bad[f"{n}x{k}-L{L}-seed{seed}"] = v
+    assert not bad, f"batch sizes whose rows differ from the row alone: {bad}"
+
+
+@pytest.mark.parametrize("name,bits,gs", [q for q in QUANTIZED if q[0] != "stock"])
+def test_quantized_computes_the_right_function(name, bits, gs):
+    kernel = KERNELS["matmul"][name]
+    for n, k in ((1024, 1024), (3072, 1024), (1024, 3072)):
+        qw, dense = quantized((n, k), bits, gs)
+        x = rand((5, 3, k), seed=4)
+        ref = x.astype(mx.float32) @ dense.astype(mx.float32).T
+        got = kernel(x, qw).astype(mx.float32)
+        assert (mx.abs(got - ref).max() / mx.abs(ref).max()).item() < 0.02  # bf16 rounding, not a wrong function
+
+
+def test_quantized_bias_is_added():
+    qw, dense = quantized((1024, 1024), 4, 64)
+    x, bias = rand((4, 1, 1024), seed=2), rand((1024,), seed=5)
+    for name in ("blocked", "mma"):
+        got = KERNELS["matmul"][name](x, qw, bias).astype(mx.float32)
+        assert mx.abs(got - (x.astype(mx.float32) @ dense.astype(mx.float32).T + bias.astype(mx.float32))).max().item() < 0.5

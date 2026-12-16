@@ -132,3 +132,20 @@ def test_attention_equals_each_sequence_alone_with_padding(name, N):
         assert bitwise_equal(out[b : b + 1], alone)
     ref = stock_attention(q[:1], k[:1, :, pad[0]:], v[:1, :, pad[0]:], None, D ** -0.5, None if N == 1 else "causal")
     assert mx.allclose(out[:1].astype(mx.float32), ref.astype(mx.float32), atol=0.02).item()  # same function as stock
+
+
+def test_quantized_layers_go_through_the_kernel_as_qweights():
+    from mbi.ops import QWeight
+    m, x = toy()
+    nn.quantize(m, group_size=32, bits=4)  # the Linears and the tied embedding become quantized layers
+    seen = []
+
+    def matmul(x, w, bias=None):
+        seen.append((type(w).__name__, w.shape))
+        return stock_matmul(x, w, bias)
+
+    ref = m(x)
+    with patched(matmul=matmul):
+        out = m(x)
+    assert seen == [("QWeight", (32, 32)), ("QWeight", (32, 32)), ("QWeight", (50, 32))]  # proj, biased, as_linear
+    assert mx.array_equal(ref, out)  # stock kernel through the patch == the layers' own result
