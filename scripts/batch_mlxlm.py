@@ -15,8 +15,9 @@ finish: the batch size and the cache padding change during the run. Each seeded 
 twice (to check it reproduces) and every prompt is compared with its own B=1 run.
 
 The reference for every prompt is its own B=1 run with the same kernels. Exit code 0 only if every
-prompt matches it bitwise; exit 2 if nothing could be compared (no batch of more than one sequence ran). Expect FAIL until matmul, RMSNorm
-and attention are all batch invariant (the in-model per-op check is scripts/check_model.py).
+prompt matches it bitwise; exit 2 if nothing could be compared (no batch of more than one sequence ran).
+With stock kernels this fails: that is the problem the package fixes. Use --matmul mma --attention fused.
+The per-op in-model check is scripts/check_model.py.
 """
 import argparse
 import random

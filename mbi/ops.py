@@ -1,15 +1,13 @@
-"""Swap-in point for the model's matmul, RMSNorm and attention.
+"""Matmul and RMSNorm kernels, and `patched()`, which routes a model's layers through them.
 
-`patched()` routes every nn.Linear, nn.Embedding.as_linear (tied output layer), nn.RMSNorm call and their
-quantized versions (nn.QuantizedLinear, nn.QuantizedEmbedding.as_linear; the weight is then a QWeight)
-through one place, where we can swap in our own kernel and/or watch every call:
+    with patched(**named("mma", "stock", "fused")):
+        ...  # any mlx-lm generation in here is batch invariant
 
-    patched(matmul=my_kernel, rms_norm=my_kernel, tap=my_tap)
+`patched()` replaces nn.Linear, nn.Embedding.as_linear (tied output layer), nn.RMSNorm, their quantized
+versions (the weight is then a QWeight) and mlx-lm's attention function, and undoes it on exit. An
+optional tap(op, kernel, args, out) is called after every matmul/RMSNorm (see mbi.inmodel).
 
-A tap is any callable tap(op, kernel, args, out), called after every op with the kernel used, its
-arguments (x, w, ...) and its output (see mbi.inmodel for the in-model batch-invariance check).
-
-Kernel signatures: matmul(x, w, bias=None) -> x @ w.T (+ bias), w an array or a QWeight (naive: arrays only);  rms_norm(x, w, eps).
+Kernel signatures: matmul(x, w, bias=None) -> x @ w.T (+ bias), w an array or a QWeight; rms_norm(x, w, eps).
 """
 import contextlib
 import sys

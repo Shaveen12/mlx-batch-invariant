@@ -5,8 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mlx-batch-invariant"
 version = "0.1.0"
+description = "Batch-invariant matmul and attention kernels for mlx-lm on Apple silicon, with tests that check it bit for bit"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
-dependencies = ["mlx", "mlx-lm", "numpy", "pytest"]
+dependencies = ["mlx>=0.32.5,<0.33", "mlx-lm>=0.32.2,<0.33", "numpy"]
+
+[dependency-groups]
+dev = ["pytest"]
 
 [tool.setuptools]
 packages = ["mbi"]

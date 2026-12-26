@@ -297,16 +297,22 @@ dependencies = [
     { name = "mlx" },
     { name = "mlx-lm" },
     { name = "numpy" },
+]
+
+[package.dev-dependencies]
+dev = [
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "mlx" },
-    { name = "mlx-lm" },
+    { name = "mlx", specifier = ">=0.32.5,<0.33" },
+    { name = "mlx-lm", specifier = ">=0.32.2,<0.33" },
     { name = "numpy" },
-    { name = "pytest" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest" }]
 
 [[package]]
 name = "mlx-lm"
