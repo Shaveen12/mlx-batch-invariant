@@ -21,7 +21,7 @@ switch an mlx-lm model over to them, and tests that check the property bit for b
 Requires macOS on Apple silicon and Python 3.12.
 
 ```bash
-git clone <this repo> && cd mlx-batch-invariant
+git clone https://github.com/Shaveen12/mlx-batch-invariant && cd mlx-batch-invariant
 uv sync
 ```
 
